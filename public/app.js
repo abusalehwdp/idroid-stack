@@ -19,7 +19,8 @@
 
   const dropZone = document.getElementById('dropZone');
   const apkFileInput = document.getElementById('apkFileInput');
-  const pickApkBtn = document.getElementById('pickApkBtn');
+  const apkUrlInput = document.getElementById('apkUrlInput');
+  const installUrlBtn = document.getElementById('installUrlBtn');
   const uploadCard = document.getElementById('uploadCard');
   const uploadFileName = document.getElementById('uploadFileName');
   const uploadPercent = document.getElementById('uploadPercent');
@@ -524,14 +525,55 @@
 
   refreshAppsBtn.addEventListener('click', loadApps);
 
-  // APK Upload & Install
-  pickApkBtn.addEventListener('click', () => apkFileInput.click());
+  // APK Upload & Install (label natively triggers apkFileInput on iOS Safari & WKWebView)
   apkFileInput.addEventListener('change', () => {
     if (apkFileInput.files && apkFileInput.files[0]) {
       uploadApk(apkFileInput.files[0]);
       apkFileInput.value = '';
     }
   });
+
+  if (installUrlBtn && apkUrlInput) {
+    installUrlBtn.addEventListener('click', async () => {
+      const url = apkUrlInput.value.trim();
+      if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+        showToast('Please paste a valid http/https APK URL');
+        return;
+      }
+      uploadCard.classList.remove('hidden');
+      installResult.classList.add('hidden');
+      uploadFileName.textContent = url.split('/').pop() || 'remote.apk';
+      uploadPercent.textContent = '...';
+      progressBar.style.width = '60%';
+      uploadStatus.textContent = 'Downloading & installing on Android engine...';
+      try {
+        const res = await fetch('/api/install-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url }),
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          progressBar.style.width = '100%';
+          uploadPercent.textContent = '100%';
+          uploadStatus.textContent = 'Installed successfully!';
+          installResult.className = 'result-banner success';
+          installResult.innerHTML = `<strong>✅ ${data.fileName} ইনস্টল সম্পন্ন!</strong><br/>এখন "My Apps" বা "Live Screen"-এ গিয়ে অ্যাপটি চালাতে পারবেন।`;
+          installResult.classList.remove('hidden');
+          apkUrlInput.value = '';
+          showToast(`${data.fileName} installed!`);
+        } else {
+          throw new Error(data.error || 'Install from URL failed');
+        }
+      } catch (err) {
+        progressBar.style.width = '0%';
+        uploadStatus.textContent = 'Installation failed';
+        installResult.className = 'result-banner error';
+        installResult.textContent = `❌ Error: ${err.message}`;
+        installResult.classList.remove('hidden');
+      }
+    });
+  }
 
   ['dragenter', 'dragover'].forEach((ev) => {
     dropZone.addEventListener(ev, (e) => {
@@ -553,8 +595,9 @@
   });
 
   function uploadApk(file) {
-    if (!file.name.toLowerCase().endsWith('.apk')) {
-      showToast('Please select a valid .apk file');
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.apk') && !lower.endsWith('.xapk') && !lower.endsWith('.apks')) {
+      showToast('Please select a .apk, .xapk, or .apks file');
       return;
     }
 

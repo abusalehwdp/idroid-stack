@@ -415,6 +415,30 @@ body {
   font-size: 18px;
 }
 
+.ios-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.url-install-card {
+  margin: 0 16px 14px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.url-install-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
 .upload-card {
   margin: 0 16px 12px;
   padding: 16px;

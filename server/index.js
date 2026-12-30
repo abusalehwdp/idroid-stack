@@ -30,12 +30,13 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 1024 * 1024 * 1024 }, // up to 1 GB APK
+  limits: { fileSize: 1024 * 1024 * 1024 }, // up to 1 GB APK/XAPK
   fileFilter: (_req, file, cb) => {
-    if (file.originalname.toLowerCase().endsWith('.apk')) {
+    const lower = file.originalname.toLowerCase();
+    if (lower.endsWith('.apk') || lower.endsWith('.xapk') || lower.endsWith('.apks')) {
       cb(null, true);
     } else {
-      cb(new Error('Only .apk files are supported'));
+      cb(new Error('Only .apk, .xapk, or .apks files are supported'));
     }
   },
 });
@@ -91,6 +92,38 @@ app.post('/api/install-apk', upload.single('apk'), async (req, res) => {
   } finally {
     // Clean up temporary uploaded APK so disk doesn't fill up
     fs.unlink(apkPath, () => {});
+  }
+});
+
+// Download APK directly on server from URL & install (no iPhone storage/upload needed)
+app.post('/api/install-url', async (req, res) => {
+  const { url } = req.body || {};
+  if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
+    return res.status(400).json({ ok: false, error: 'Valid http/https APK URL is required' });
+  }
+  const cleanName = (url.split('?')[0].split('/').pop() || 'remote.apk').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const fileName = /\.(apk|xapk|apks)$/i.test(cleanName) ? cleanName : `${cleanName}.apk`;
+  const destPath = path.join(UPLOAD_DIR, `${Date.now()}-${fileName}`);
+  try {
+    const response = await fetch(url, { redirect: 'follow' });
+    if (!response.ok) {
+      throw new Error(`Download failed (HTTP ${response.status})`);
+    }
+    const arrayBuf = await response.arrayBuffer();
+    fs.writeFileSync(destPath, Buffer.from(arrayBuf));
+    const result = await adb.installApk(destPath);
+    const apps = await adb.listApps().catch(() => []);
+    res.json({
+      ok: true,
+      fileName,
+      message: `${fileName} installed successfully!`,
+      details: result.output,
+      apps,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  } finally {
+    fs.unlink(destPath, () => {});
   }
 });
 

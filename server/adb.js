@@ -279,13 +279,82 @@ class AdbController {
       throw new Error('Android device not connected. Start BlueStacks/Redroid and enable ADB.');
     }
 
-    // -r: replace existing app, -g: grant runtime permissions automatically
-    const { stdout, stderr } = await this.exec(['install', '-r', '-g', filePath], 180000);
-    const combined = `${stdout}\n${stderr}`.trim();
-    if (!/Success/i.test(combined)) {
-      throw new Error(combined || 'APK installation failed');
+    const lower = filePath.toLowerCase();
+    // Handle split APK bundles (.xapk / .apks) by extracting inner .apk files and using install-multiple
+    if (lower.endsWith('.xapk') || lower.endsWith('.apks')) {
+      const extractDir = `${filePath}_extracted`;
+      fs.mkdirSync(extractDir, { recursive: true });
+      try {
+        await new Promise((resolve, reject) => {
+          if (process.platform === 'win32') {
+            const zipCopy = `${filePath}.zip`;
+            fs.copyFileSync(filePath, zipCopy);
+            execFile(
+              'powershell',
+              [
+                '-NoProfile',
+                '-Command',
+                `Expand-Archive -LiteralPath '${zipCopy.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
+              ],
+              { timeout: 60000 },
+              (err) => {
+                fs.unlink(zipCopy, () => {});
+                if (err) reject(err);
+                else resolve();
+              }
+            );
+          } else {
+            execFile('unzip', ['-o', filePath, '-d', extractDir], { timeout: 60000 }, (err) => {
+              if (err) reject(err);
+              else resolve();
+            });
+          }
+        });
+
+        const collectApks = (dir) => {
+          const found = [];
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) found.push(...collectApks(full));
+            else if (entry.name.toLowerCase().endsWith('.apk')) found.push(full);
+          }
+          return found;
+        };
+
+        const apks = collectApks(extractDir);
+        if (!apks.length) {
+          throw new Error('No .apk files found inside this bundle');
+        }
+        const { stdout, stderr } = await this.exec(
+          ['install-multiple', '-r', '-t', ...apks],
+          240000
+        );
+        const combined = `${stdout}\n${stderr}`.trim();
+        if (!/Success/i.test(combined)) {
+          throw new Error(combined || 'Split APK installation failed');
+        }
+        return { output: combined };
+      } finally {
+        fs.rmSync(extractDir, { recursive: true, force: true });
+      }
     }
-    return { output: combined };
+
+    // Standard .apk install: try -r -t -g first, fallback to -r -t if -g fails
+    try {
+      const { stdout, stderr } = await this.exec(['install', '-r', '-t', '-g', filePath], 180000);
+      const combined = `${stdout}\n${stderr}`.trim();
+      if (/Success/i.test(combined)) {
+        return { output: combined };
+      }
+      throw new Error(combined);
+    } catch (_) {
+      const { stdout, stderr } = await this.exec(['install', '-r', '-t', filePath], 180000);
+      const combined = `${stdout}\n${stderr}`.trim();
+      if (!/Success/i.test(combined)) {
+        throw new Error(combined || 'APK installation failed');
+      }
+      return { output: combined };
+    }
   }
 
   async launchApp(packageName) {

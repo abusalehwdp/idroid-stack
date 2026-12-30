@@ -94,11 +94,20 @@
         </div>
 
         <div id="dropZone" class="drop-zone">
-          <input id="apkFileInput" type="file" accept=".apk,application/vnd.android.package-archive" hidden />
+          <!-- No accept= filter because iOS Files grays out .apk files when accept=".apk" is set -->
+          <input id="apkFileInput" type="file" class="ios-file-input" />
           <div class="drop-icon">📦</div>
-          <h3>Select APK File</h3>
-          <p class="muted">iPhone Files / Downloads থেকে .apk ফাইল বেছে নিন</p>
-          <button id="pickApkBtn" class="primary-btn large-btn" type="button">Choose .APK File</button>
+          <h3>Select APK / XAPK File</h3>
+          <p class="muted">iPhone Files / Downloads থেকে যেকোনো .apk, .xapk বা .apks ফাইল সিলেক্ট করুন</p>
+          <label for="apkFileInput" id="pickApkBtn" class="primary-btn large-btn">Choose .APK File</label>
+        </div>
+
+        <div class="url-install-card">
+          <div class="url-install-title">অথবা সরাসরি ডাউনলোড লিংক দিয়ে ইনস্টল (iPhone-এ ডাউনলোড ছাড়াই)</div>
+          <div class="target-row">
+            <input id="apkUrlInput" type="url" placeholder="https://example.com/app.apk" autocomplete="off" />
+            <button id="installUrlBtn" class="primary-btn" type="button">Install</button>
+          </div>
         </div>
 
         <div id="uploadCard" class="upload-card hidden">
