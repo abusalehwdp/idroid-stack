@@ -41,10 +41,15 @@ const upload = multer({
   limits: { fileSize: 1024 * 1024 * 1024 }, // up to 1 GB APK/XAPK
   fileFilter: (_req, file, cb) => {
     const lower = file.originalname.toLowerCase();
-    if (lower.endsWith('.apk') || lower.endsWith('.xapk') || lower.endsWith('.apks')) {
+    if (
+      lower.endsWith('.apk') ||
+      lower.endsWith('.xapk') ||
+      lower.endsWith('.apks') ||
+      lower.endsWith('.zip')
+    ) {
       cb(null, true);
     } else {
-      cb(new Error('Only .apk, .xapk, or .apks files are supported'));
+      cb(new Error('Only .apk, .xapk, .apks, or .zip files are supported'));
     }
   },
 });

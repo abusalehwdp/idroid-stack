@@ -1063,8 +1063,13 @@
 
   function uploadApk(file) {
     const lower = file.name.toLowerCase();
-    if (!lower.endsWith('.apk') && !lower.endsWith('.xapk') && !lower.endsWith('.apks')) {
-      showToast('Please select a .apk, .xapk, or .apks file');
+    if (
+      !lower.endsWith('.apk') &&
+      !lower.endsWith('.xapk') &&
+      !lower.endsWith('.apks') &&
+      !lower.endsWith('.zip')
+    ) {
+      showToast('Please select a .apk, .xapk, .apks, or .zip file');
       return;
     }
 

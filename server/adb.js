@@ -122,9 +122,12 @@ class AdbController {
       }
 
       if (changed || !this.screenSize.detected) {
-        // Keep Android touch debug trails (red line / dots) turned off automatically
+        // Keep Android touch debug trails off & allow unknown-source APK installs inside Android
         this.exec(['shell', 'settings', 'put', 'system', 'pointer_location', '0'], 3000).catch(() => {});
         this.exec(['shell', 'settings', 'put', 'system', 'show_touches', '0'], 3000).catch(() => {});
+        this.exec(['shell', 'settings', 'put', 'secure', 'install_non_market_apps', '1'], 3000).catch(() => {});
+        this.exec(['shell', 'appops', 'set', 'com.android.chrome', 'REQUEST_INSTALL_PACKAGES', 'allow'], 3000).catch(() => {});
+        this.exec(['shell', 'appops', 'set', 'com.android.documentsui', 'REQUEST_INSTALL_PACKAGES', 'allow'], 3000).catch(() => {});
         await this.refreshScreenSize();
       }
       this.ensureShell();
@@ -283,8 +286,19 @@ class AdbController {
     }
 
     const lower = filePath.toLowerCase();
-    // Handle split APK bundles (.xapk / .apks) by extracting inner .apk files and using install-multiple
-    if (lower.endsWith('.xapk') || lower.endsWith('.apks')) {
+    // Handle iOS Safari renaming downloaded .apk to .apk.zip
+    if (lower.endsWith('.apk.zip')) {
+      const renamed = filePath.slice(0, -4);
+      fs.copyFileSync(filePath, renamed);
+      try {
+        return await this.installApk(renamed);
+      } finally {
+        fs.unlink(renamed, () => {});
+      }
+    }
+
+    // Handle split APK bundles (.xapk / .apks / .zip containing .apk files)
+    if (lower.endsWith('.xapk') || lower.endsWith('.apks') || lower.endsWith('.zip')) {
       const extractDir = `${filePath}_extracted`;
       fs.mkdirSync(extractDir, { recursive: true });
       try {
