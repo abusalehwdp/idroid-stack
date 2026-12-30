@@ -122,6 +122,9 @@ class AdbController {
       }
 
       if (changed || !this.screenSize.detected) {
+        // Keep Android touch debug trails (red line / dots) turned off automatically
+        this.exec(['shell', 'settings', 'put', 'system', 'pointer_location', '0'], 3000).catch(() => {});
+        this.exec(['shell', 'settings', 'put', 'system', 'show_touches', '0'], 3000).catch(() => {});
         await this.refreshScreenSize();
       }
       this.ensureShell();

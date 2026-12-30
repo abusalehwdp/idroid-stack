@@ -1,6 +1,6 @@
 (() => {
   const FRAME_PNG = 0x01;
-  const FRAME_H264 = 0x02;
+  const FRAME_SCRCPY_H264 = 0x03;
 
   // Shim ManagedMediaSource on iOS 17.1+ Safari so JMuxer plays 60FPS H.264 even over plain HTTP LAN
   if (typeof window.MediaSource === 'undefined' && typeof window.ManagedMediaSource !== 'undefined') {
@@ -55,6 +55,7 @@
   let ws = null;
   let screenSize = { width: 720, height: 1280 };
   let activeMode = 'auto';
+  let instantTouchEnabled = false;
   const hasWebCodecs = typeof VideoDecoder === 'function';
   const hasJMuxer = typeof JMuxer === 'function' && typeof window.MediaSource !== 'undefined';
   let preferredMode = hasWebCodecs || hasJMuxer ? 'auto' : 'png';
@@ -65,8 +66,7 @@
   let videoDecoder = null;
   let jmuxer = null;
   let useJMuxer = !hasWebCodecs && hasJMuxer;
-  let spsNal = null;
-  let ppsNal = null;
+  let configPacket = null;
   let decoderConfigured = false;
   let hasDecodedKeyFrame = false;
   let frameTimestamp = 0;
@@ -151,6 +151,9 @@
       if (msg.screenSize) {
         screenSize = msg.screenSize;
       }
+      if (typeof msg.instantTouch === 'boolean') {
+        instantTouchEnabled = msg.instantTouch;
+      }
       if (msg.mode) {
         activeMode = msg.mode;
         modeToggleBtn.textContent = msg.mode.toUpperCase();
@@ -176,14 +179,13 @@
   function handleBinaryFrame(bytes) {
     if (!bytes || bytes.length < 2) return;
     const frameType = bytes[0];
-    const payload = bytes.subarray(1);
-
     offlineOverlay.classList.add('hidden');
 
     if (frameType === FRAME_PNG) {
-      renderPngFrame(payload);
-    } else if (frameType === FRAME_H264) {
-      decodeH264Nal(payload);
+      renderPngFrame(bytes.subarray(1));
+    } else if (frameType === FRAME_SCRCPY_H264 && bytes.length > 2) {
+      const flag = bytes[1]; // 1 = config (SPS+PPS), 2 = keyframe, 0 = delta
+      decodeScrcpyH264(flag, bytes.subarray(2));
     }
   }
 
@@ -220,7 +222,7 @@
     }
   }
 
-  // Fast WebCodecs + JMuxer H.264 NAL renderer
+  // Fast WebCodecs + JMuxer scrcpy H.264 decoder
   function resetDecoder() {
     if (videoDecoder) {
       try {
@@ -234,8 +236,7 @@
       } catch (_) {}
       jmuxer = null;
     }
-    spsNal = null;
-    ppsNal = null;
+    configPacket = null;
     decoderConfigured = false;
     hasDecodedKeyFrame = false;
     frameTimestamp = 0;
@@ -250,7 +251,7 @@
       node: 'screenVideo',
       mode: 'video',
       flushingTime: 10,
-      fps: 30,
+      fps: 60,
       clearBuffer: true,
       debug: false,
       onError: () => {
@@ -261,72 +262,68 @@
     return true;
   }
 
-  function getNalType(nal) {
-    if (nal.length < 5) return -1;
-    const off = nal[2] === 1 ? 3 : 4;
-    return nal[off] & 0x1f;
+  function extractAvcCodec(cfg) {
+    for (let i = 0; i < cfg.length - 7; i++) {
+      if (cfg[i] === 0 && cfg[i + 1] === 0) {
+        let off = -1;
+        if (cfg[i + 2] === 1) off = i + 3;
+        else if (cfg[i + 2] === 0 && cfg[i + 3] === 1) off = i + 4;
+        if (off !== -1 && (cfg[off] & 0x1f) === 7 && off + 3 < cfg.length) {
+          const p = cfg[off + 1].toString(16).padStart(2, '0');
+          const c = cfg[off + 2].toString(16).padStart(2, '0');
+          const l = cfg[off + 3].toString(16).padStart(2, '0');
+          return `avc1.${p}${c}${l}`;
+        }
+      }
+    }
+    return 'avc1.42E01F';
   }
 
-  function getAvcCodecString(sps) {
-    const off = sps[2] === 1 ? 3 : 4;
-    if (sps.length < off + 4) return 'avc1.42E01F';
-    const profile = sps[off + 1].toString(16).padStart(2, '0');
-    const compat = sps[off + 2].toString(16).padStart(2, '0');
-    const level = sps[off + 3].toString(16).padStart(2, '0');
-    return `avc1.${profile}${compat}${level}`;
-  }
+  function decodeScrcpyH264(flag, payload) {
+    const isConfig = flag === 0x01;
+    const isKey = flag === 0x02;
 
-  function decodeH264Nal(nal) {
-    const nalType = getNalType(nal);
-    if (nalType === 7) {
-      spsNal = nal;
-      if (useJMuxer && ensureJMuxer()) jmuxer.feed({ video: nal });
-      return;
-    }
-    if (nalType === 8) {
-      ppsNal = nal;
-      if (useJMuxer && ensureJMuxer()) jmuxer.feed({ video: nal });
-      return;
-    }
-    if (nalType !== 5 && nalType !== 1) {
+    if (isConfig) {
+      configPacket = new Uint8Array(payload);
+      if (useJMuxer && ensureJMuxer()) {
+        jmuxer.feed({ video: configPacket });
+      }
       return;
     }
 
-    // Tier 2: Hardware <video> via JMuxer (works on iPhone HTTP Wi-Fi too!)
+    // Tier 2: Hardware <video> via JMuxer (HTTP LAN / browsers without WebCodecs)
     if (useJMuxer) {
       if (!ensureJMuxer()) {
         preferredMode = 'png';
         sendWs({ type: 'mode', mode: 'png' });
         return;
       }
-      if (!hasDecodedKeyFrame && nalType !== 5) return;
-      if (nalType === 5) {
+      if (!hasDecodedKeyFrame && !isKey) return;
+      if (isKey) {
         hasDecodedKeyFrame = true;
-        if (spsNal && ppsNal) {
-          const combined = new Uint8Array(spsNal.length + ppsNal.length + nal.length);
-          combined.set(spsNal, 0);
-          combined.set(ppsNal, spsNal.length);
-          combined.set(nal, spsNal.length + ppsNal.length);
-          jmuxer.feed({ video: combined, duration: 33 });
+        if (configPacket) {
+          const combined = new Uint8Array(configPacket.length + payload.length);
+          combined.set(configPacket, 0);
+          combined.set(payload, configPacket.length);
+          jmuxer.feed({ video: combined, duration: 16 });
         } else {
-          jmuxer.feed({ video: nal, duration: 33 });
+          jmuxer.feed({ video: payload, duration: 16 });
         }
       } else {
-        jmuxer.feed({ video: nal, duration: 33 });
+        jmuxer.feed({ video: payload, duration: 16 });
       }
       if (videoEl.paused) videoEl.play().catch(() => {});
-      // Jump to live edge if Safari buffers > 0.35s behind
       if (videoEl.buffered && videoEl.buffered.length) {
         const end = videoEl.buffered.end(videoEl.buffered.length - 1);
-        if (end - videoEl.currentTime > 0.35) {
-          videoEl.currentTime = Math.max(0, end - 0.05);
+        if (end - videoEl.currentTime > 0.25) {
+          videoEl.currentTime = Math.max(0, end - 0.03);
         }
       }
-      bumpFps('HD');
+      bumpFps('60FPS');
       return;
     }
 
-    // Tier 1: Ultra-low-latency WebCodecs hardware decoder
+    // Tier 1: Ultra-low-latency WebCodecs hardware decoder (<60ms)
     if (!hasWebCodecs) {
       preferredMode = 'png';
       sendWs({ type: 'mode', mode: 'png' });
@@ -336,7 +333,7 @@
     canvas.classList.remove('hidden');
     videoEl.classList.add('hidden');
 
-    if (!decoderConfigured && spsNal && ppsNal) {
+    if (!decoderConfigured && configPacket) {
       try {
         videoDecoder = new VideoDecoder({
           output: (frame) => {
@@ -353,7 +350,7 @@
           },
         });
         videoDecoder.configure({
-          codec: getAvcCodecString(spsNal),
+          codec: extractAvcCodec(configPacket),
           optimizeForLatency: true,
         });
         decoderConfigured = true;
@@ -369,26 +366,18 @@
     }
 
     if (!decoderConfigured || !videoDecoder || videoDecoder.state !== 'configured') return;
+    if (!hasDecodedKeyFrame && !isKey) return;
 
-    const isKey = nalType === 5;
-    if (!hasDecodedKeyFrame && !isKey) {
-      return;
-    }
-
-    let chunkBytes = nal;
-    if (isKey && spsNal && ppsNal) {
-      chunkBytes = new Uint8Array(spsNal.length + ppsNal.length + nal.length);
-      chunkBytes.set(spsNal, 0);
-      chunkBytes.set(ppsNal, spsNal.length);
-      chunkBytes.set(nal, spsNal.length + ppsNal.length);
+    let chunkBytes = payload;
+    if (isKey && configPacket) {
+      chunkBytes = new Uint8Array(configPacket.length + payload.length);
+      chunkBytes.set(configPacket, 0);
+      chunkBytes.set(payload, configPacket.length);
     }
 
     try {
-      // Drop non-keyframe backlog if decoder queue builds up so latency never lags behind
-      if (!isKey && videoDecoder.decodeQueueSize > 2) {
-        return;
-      }
-      frameTimestamp += 33333;
+      if (!isKey && videoDecoder.decodeQueueSize > 2) return;
+      frameTimestamp += 16667;
       videoDecoder.decode(
         new EncodedVideoChunk({
           type: isKey ? 'key' : 'delta',
@@ -406,27 +395,34 @@
     }
   }
 
-  // Accurate Touch & Pointer mapping onto Android coordinates (works on both Canvas and Video)
+  // Accurate Real-Time <10ms Touch & Drag mapping onto Android (works on both Canvas and Video)
   let pointerStart = null;
+  let lastMoveSentAt = 0;
 
   function toAndroidCoords(targetEl, clientX, clientY) {
     const rect = targetEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
-    const normX = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const normY = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+    // Account for object-fit: contain letterboxing inside full-viewport canvas/video
+    const aspect = screenSize.width / screenSize.height;
+    let drawW = rect.width;
+    let drawH = rect.height;
+    let offX = 0;
+    let offY = 0;
+    if (rect.width / rect.height > aspect) {
+      drawW = rect.height * aspect;
+      offX = (rect.width - drawW) / 2;
+    } else {
+      drawH = rect.width / aspect;
+      offY = (rect.height - drawH) / 2;
+    }
+    const nx = Math.min(1, Math.max(0, (clientX - rect.left - offX) / drawW));
+    const ny = Math.min(1, Math.max(0, (clientY - rect.top - offY) / drawH));
     return {
-      x: Math.round(normX * screenSize.width),
-      y: Math.round(normY * screenSize.height),
-      localX: clientX - rect.left + targetEl.offsetLeft,
-      localY: clientY - rect.top + targetEl.offsetTop,
+      nx,
+      ny,
+      x: Math.round(nx * screenSize.width),
+      y: Math.round(ny * screenSize.height),
     };
-  }
-
-  function showRipple(localX, localY) {
-    touchRipple.style.left = `${localX}px`;
-    touchRipple.style.top = `${localY}px`;
-    touchRipple.classList.add('show');
-    setTimeout(() => touchRipple.classList.remove('show'), 220);
   }
 
   function attachTouchHandlers(el) {
@@ -439,7 +435,20 @@
       const pt = toAndroidCoords(el, e.clientX, e.clientY);
       if (!pt) return;
       pointerStart = { ...pt, time: performance.now(), el };
-      showRipple(pt.localX, pt.localY);
+      if (instantTouchEnabled) {
+        sendWs({ type: 'touch', action: 'down', nx: pt.nx, ny: pt.ny });
+      }
+    });
+
+    el.addEventListener('pointermove', (e) => {
+      if (!pointerStart || !instantTouchEnabled) return;
+      const now = performance.now();
+      if (now - lastMoveSentAt < 16) return; // 60Hz smooth drag/scroll
+      lastMoveSentAt = now;
+      const pt = toAndroidCoords(el, e.clientX, e.clientY);
+      if (pt) {
+        sendWs({ type: 'touch', action: 'move', nx: pt.nx, ny: pt.ny });
+      }
     });
 
     el.addEventListener('pointerup', (e) => {
@@ -448,6 +457,11 @@
       const start = pointerStart;
       pointerStart = null;
       if (!end) return;
+
+      if (instantTouchEnabled) {
+        sendWs({ type: 'touch', action: 'up', nx: end.nx, ny: end.ny });
+        return;
+      }
 
       const dx = end.x - start.x;
       const dy = end.y - start.y;
@@ -468,7 +482,11 @@
       }
     });
 
-    el.addEventListener('pointercancel', () => {
+    el.addEventListener('pointercancel', (e) => {
+      if (pointerStart && instantTouchEnabled) {
+        const pt = toAndroidCoords(el, e.clientX, e.clientY) || pointerStart;
+        sendWs({ type: 'touch', action: 'up', nx: pt.nx, ny: pt.ny });
+      }
       pointerStart = null;
     });
   }

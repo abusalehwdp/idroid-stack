@@ -191,6 +191,10 @@ wss.on('connection', (ws, req) => {
     try {
       const msg = JSON.parse(raw.toString());
       switch (msg.type) {
+        case 'touch':
+          // Real-time <10ms scrcpy touch (down / move / up)
+          streamer.injectTouch(msg.action, msg.nx, msg.ny);
+          break;
         case 'tap':
           adb.tap(msg.x, msg.y);
           break;
@@ -198,10 +202,10 @@ wss.on('connection', (ws, req) => {
           adb.swipe(msg.x1, msg.y1, msg.x2, msg.y2, msg.duration || 220);
           break;
         case 'key':
-          adb.keyEvent(msg.keyCode);
+          streamer.injectKey(msg.keyCode);
           break;
         case 'text':
-          adb.inputText(msg.text);
+          streamer.injectText(msg.text);
           break;
         case 'mode':
           streamer.setMode(msg.mode);
