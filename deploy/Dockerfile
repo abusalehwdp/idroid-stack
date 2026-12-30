@@ -2,6 +2,7 @@ FROM node:22-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     android-tools-adb \
+    unzip \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 

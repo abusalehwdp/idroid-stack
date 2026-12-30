@@ -1,0 +1,10 @@
+{
+    # Automatic free Let's Encrypt HTTPS (auto-renews forever, never expires)
+}
+
+{$SITE_ADDRESS} {
+    encode gzip
+    reverse_proxy backend:3000 {
+        flush_interval -1
+    }
+}
