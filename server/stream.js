@@ -142,7 +142,7 @@ class ScreenStreamer {
     }
 
     const allSupportH264 = [...this.clients].every((c) => c.streamPreference !== 'png');
-    if (this.mode === 'png' || !allSupportH264) {
+    if (this.mode === 'png' || (this.mode === 'auto' && !allSupportH264)) {
       this.startPngLoop();
       return;
     }
