@@ -83,7 +83,6 @@ class ScrcpySession extends EventEmitter {
       'max_size=720',
       'max_fps=30',
       'video_bit_rate=1800000',
-      'video_codec_options=i-frame-interval=2',
       'send_device_meta=false',
       'send_frame_meta=true',
       'send_dummy_byte=true',
