@@ -7,6 +7,7 @@ const multer = require('multer');
 const WebSocket = require('ws');
 const { AdbController } = require('./adb');
 const { ScreenStreamer } = require('./stream');
+const { AudioStreamer } = require('./audio');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const UPLOAD_DIR = path.join(__dirname, '..', 'uploads');
@@ -14,6 +15,7 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const adb = new AdbController();
 const streamer = new ScreenStreamer(adb);
+const audioStreamer = new AudioStreamer();
 
 const app = express();
 app.use(cors());
@@ -214,6 +216,10 @@ wss.on('connection', (ws, req) => {
           await adb.refreshScreenSize();
           streamer.broadcastJson({ type: 'meta', screenSize: adb.screenSize, connected: true });
           break;
+        case 'audio':
+          if (msg.enabled) audioStreamer.subscribe(ws);
+          else audioStreamer.unsubscribe(ws);
+          break;
         default:
           break;
       }
@@ -222,6 +228,7 @@ wss.on('connection', (ws, req) => {
 
   ws.on('close', () => {
     streamer.removeClient(ws);
+    audioStreamer.unsubscribe(ws);
   });
 });
 

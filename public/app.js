@@ -1,6 +1,7 @@
 (() => {
   const FRAME_PNG = 0x01;
   const FRAME_SCRCPY_H264 = 0x03;
+  const FRAME_AUDIO_PCM = 0x04;
 
   // Shim ManagedMediaSource on iOS 17.1+ Safari so JMuxer plays 60FPS H.264 even over plain HTTP LAN
   if (typeof window.MediaSource === 'undefined' && typeof window.ManagedMediaSource !== 'undefined') {
@@ -15,11 +16,13 @@
   const offlineMsg = document.getElementById('offlineMsg');
   const modeToggleBtn = document.getElementById('modeToggleBtn');
   const rotateBtn = document.getElementById('rotateBtn');
+  const soundBtn = document.getElementById('soundBtn');
   const fullscreenBtn = document.getElementById('fullscreenBtn');
   const fsFloatWrap = document.getElementById('fsFloatWrap');
   const fsOrbBtn = document.getElementById('fsOrbBtn');
   const fsMenu = document.getElementById('fsMenu');
   const exitFullscreenBtn = document.getElementById('exitFullscreenBtn');
+  const fsSoundBtn = document.getElementById('fsSoundBtn');
   const fsRotateBtn = document.getElementById('fsRotateBtn');
   const fsKeyboardBtn = document.getElementById('fsKeyboardBtn');
   const fsAppsBtn = document.getElementById('fsAppsBtn');
@@ -72,6 +75,89 @@
   let frameTimestamp = 0;
   let pendingPngRender = false;
 
+  // Live Web Audio API Player (streams Android/BlueStacks sound directly to this device!)
+  let soundEnabled = true;
+  let audioCtx = null;
+  let audioSampleRate = 44100;
+  let audioChannels = 2;
+  let nextAudioTime = 0;
+
+  function updateSoundIcons() {
+    const icon = soundEnabled ? '🔊' : '🔇';
+    if (soundBtn) soundBtn.textContent = icon;
+    if (fsSoundBtn) fsSoundBtn.textContent = icon;
+  }
+
+  function unlockAudio() {
+    if (!soundEnabled) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audioCtx) {
+      audioCtx = new AC({ latencyHint: 'interactive' });
+      nextAudioTime = 0;
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+
+  function playPcmAudio(pcmBytes) {
+    if (!soundEnabled || !audioCtx || audioCtx.state !== 'running') return;
+    const ch = audioChannels >= 2 ? 2 : 1;
+    const totalSamples = Math.floor(pcmBytes.byteLength / 2);
+    const frameCount = Math.floor(totalSamples / ch);
+    if (frameCount <= 0) return;
+
+    const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+    const audioBuf = audioCtx.createBuffer(ch, frameCount, audioSampleRate);
+
+    for (let c = 0; c < ch; c++) {
+      const channelData = audioBuf.getChannelData(c);
+      for (let i = 0; i < frameCount; i++) {
+        const s16 = view.getInt16((i * ch + c) * 2, true);
+        channelData[i] = s16 / 32768.0;
+      }
+    }
+
+    const src = audioCtx.createBufferSource();
+    src.buffer = audioBuf;
+    src.connect(audioCtx.destination);
+
+    const now = audioCtx.currentTime;
+    // Keep playback tightly synced within 30ms..180ms of live edge
+    if (nextAudioTime < now + 0.015 || nextAudioTime > now + 0.22) {
+      nextAudioTime = now + 0.04;
+    }
+    src.start(nextAudioTime);
+    nextAudioTime += audioBuf.duration;
+  }
+
+  function setSoundEnabled(enabled) {
+    soundEnabled = enabled;
+    updateSoundIcons();
+    if (enabled) {
+      unlockAudio();
+      sendWs({ type: 'audio', enabled: true });
+      showToast('🔊 Sound ON (playing on this device)');
+    } else {
+      sendWs({ type: 'audio', enabled: false });
+      nextAudioTime = 0;
+      showToast('🔇 Sound Muted');
+    }
+  }
+
+  if (soundBtn) soundBtn.addEventListener('click', () => setSoundEnabled(!soundEnabled));
+  if (fsSoundBtn) {
+    fsSoundBtn.addEventListener('click', () => {
+      setSoundEnabled(!soundEnabled);
+      setFsMenuOpen(false);
+    });
+  }
+  // Unlock iOS Safari AudioContext automatically on the very first touch anywhere!
+  document.addEventListener('pointerdown', unlockAudio, { passive: true });
+  document.addEventListener('touchstart', unlockAudio, { passive: true });
+  updateSoundIcons();
+
   // Toast helper
   let toastTimer = null;
   function showToast(msg) {
@@ -122,6 +208,9 @@
 
     ws.onopen = () => {
       setStatus('wait', 'Waiting for Android...');
+      if (soundEnabled) {
+        sendWs({ type: 'audio', enabled: true });
+      }
     };
 
     ws.onmessage = (event) => {
@@ -171,6 +260,9 @@
         if (msg.message) offlineMsg.textContent = msg.message;
         setStatus('wait', 'Android Offline');
       }
+    } else if (msg.type === 'audioMeta') {
+      if (msg.sampleRate) audioSampleRate = msg.sampleRate;
+      if (msg.channels) audioChannels = msg.channels;
     } else if (msg.type === 'notice' && msg.message) {
       showToast(msg.message);
     }
@@ -179,6 +271,10 @@
   function handleBinaryFrame(bytes) {
     if (!bytes || bytes.length < 2) return;
     const frameType = bytes[0];
+    if (frameType === FRAME_AUDIO_PCM) {
+      playPcmAudio(bytes.subarray(1));
+      return;
+    }
     offlineOverlay.classList.add('hidden');
 
     if (frameType === FRAME_PNG) {

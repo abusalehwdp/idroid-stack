@@ -646,7 +646,7 @@ body.is-fullscreen #screenCanvas {
 
 .fs-menu {
   display: grid;
-  grid-template-columns: repeat(4, 38px);
+  grid-template-columns: repeat(3, 38px);
   gap: 6px;
   padding: 8px;
   border-radius: 16px;
