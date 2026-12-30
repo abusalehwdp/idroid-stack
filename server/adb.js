@@ -447,14 +447,14 @@ class AdbController {
     });
   }
 
-  spawnH264Stream(width, height, bitRate = 2000000) {
+  spawnH264Stream(width, height, bitRate = 1500000) {
     if (!this.deviceSerial) {
       throw new Error('No device connected');
     }
-    // Scale down to max 720px on shorter side for smooth mobile streaming
+    // Scale to max 800px on longer side for ultra-low-latency mobile streaming
     let targetW = width;
     let targetH = height;
-    const maxDim = 960;
+    const maxDim = 800;
     if (Math.max(targetW, targetH) > maxDim) {
       const scale = maxDim / Math.max(targetW, targetH);
       targetW = Math.round((targetW * scale) / 16) * 16;

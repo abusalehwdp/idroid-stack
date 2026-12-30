@@ -33,13 +33,17 @@ class ScreenStreamer {
       connected: Boolean(this.adb.deviceSerial),
     });
 
-    // If H.264 mode is already active, send cached SPS/PPS immediately so decoder initializes
-    if (this.activeMode === 'h264' && this.lastSps && this.lastPps) {
-      this.sendBinary(ws, FRAME_H264, this.lastSps);
-      this.sendBinary(ws, FRAME_H264, this.lastPps);
-    }
-
     if (!this.running) {
+      this.start();
+    } else if (this.activeMode === 'h264' && preferredMode !== 'png') {
+      // Restart screenrecord cleanly so the newly joined client immediately gets SPS + PPS + fresh IDR keyframe
+      if (this.h264Proc) {
+        try {
+          this.h264Proc.kill();
+        } catch (_) {}
+      }
+    } else if (preferredMode === 'png' && this.activeMode === 'h264') {
+      this.stop();
       this.start();
     }
   }
@@ -173,7 +177,7 @@ class ScreenStreamer {
       connected: true,
     });
 
-    // If no H.264 data arrives within 2.5s (some emulators block screenrecord), fallback to PNG loop
+    // If no H.264 data arrives within 6s (some emulators block screenrecord), fallback to PNG loop
     const fallbackTimer = setTimeout(() => {
       if (!receivedValidNal && this.running && this.activeMode === 'h264') {
         try {
@@ -186,7 +190,7 @@ class ScreenStreamer {
         });
         this.startPngLoop();
       }
-    }, 2500);
+    }, 6000);
 
     // screenrecord has a 180s built-in limit; restart seamlessly at 170s
     this.h264RestartTimer = setTimeout(() => {

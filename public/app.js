@@ -9,6 +9,10 @@
   const offlineMsg = document.getElementById('offlineMsg');
   const modeToggleBtn = document.getElementById('modeToggleBtn');
   const rotateBtn = document.getElementById('rotateBtn');
+  const fullscreenBtn = document.getElementById('fullscreenBtn');
+  const fsFloatBar = document.getElementById('fsFloatBar');
+  const exitFullscreenBtn = document.getElementById('exitFullscreenBtn');
+  const fsRotateBtn = document.getElementById('fsRotateBtn');
   const reconnectBtn = document.getElementById('reconnectBtn');
   const touchRipple = document.getElementById('touchRipple');
   const adbTargetInput = document.getElementById('adbTargetInput');
@@ -49,6 +53,7 @@
   let spsNal = null;
   let ppsNal = null;
   let decoderConfigured = false;
+  let hasDecodedKeyFrame = false;
   let frameTimestamp = 0;
   let pendingPngRender = false;
 
@@ -209,6 +214,7 @@
     spsNal = null;
     ppsNal = null;
     decoderConfigured = false;
+    hasDecodedKeyFrame = false;
     frameTimestamp = 0;
   }
 
@@ -243,6 +249,10 @@
       ppsNal = nal;
       return;
     }
+    // Only feed actual video slices (IDR=5, non-IDR=1) to WebCodecs
+    if (nalType !== 5 && nalType !== 1) {
+      return;
+    }
 
     if (!decoderConfigured && spsNal && ppsNal) {
       try {
@@ -257,10 +267,7 @@
             bumpFps('HD');
           },
           error: () => {
-            // Fallback gracefully to PNG mode if hardware decoder rejects stream
             resetDecoder();
-            preferredMode = 'png';
-            sendWs({ type: 'mode', mode: 'png' });
           },
         });
         videoDecoder.configure({
@@ -278,9 +285,13 @@
     if (!decoderConfigured || !videoDecoder || videoDecoder.state !== 'configured') return;
 
     const isKey = nalType === 5;
+    // WebCodecs strictly requires the very first decoded chunk after configure() to be a keyframe
+    if (!hasDecodedKeyFrame && !isKey) {
+      return;
+    }
+
     let chunkBytes = nal;
     if (isKey && spsNal && ppsNal) {
-      // Prepend SPS + PPS before IDR keyframe for Annex-B WebCodecs compatibility
       chunkBytes = new Uint8Array(spsNal.length + ppsNal.length + nal.length);
       chunkBytes.set(spsNal, 0);
       chunkBytes.set(ppsNal, spsNal.length);
@@ -296,6 +307,7 @@
           data: chunkBytes,
         })
       );
+      if (isKey) hasDecodedKeyFrame = true;
     } catch (_) {}
   }
 
@@ -367,12 +379,30 @@
     pointerStart = null;
   });
 
-  // Hardware button controls
-  document.querySelectorAll('.ctrl-btn[data-key]').forEach((btn) => {
+  // Hardware button controls (both bottom bar and fullscreen floating bar)
+  document.querySelectorAll('[data-key]').forEach((btn) => {
     btn.addEventListener('click', () => {
       sendWs({ type: 'key', keyCode: btn.dataset.key });
     });
   });
+
+  // 1-Tap Immersive Fullscreen Mode
+  function setFullscreen(enabled) {
+    document.body.classList.toggle('is-fullscreen', enabled);
+    if (fsFloatBar) fsFloatBar.classList.toggle('hidden', !enabled);
+    if (enabled) {
+      switchTab('screen');
+      if (document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  if (fullscreenBtn) fullscreenBtn.addEventListener('click', () => setFullscreen(true));
+  if (exitFullscreenBtn) exitFullscreenBtn.addEventListener('click', () => setFullscreen(false));
+  if (fsRotateBtn && rotateBtn) fsRotateBtn.addEventListener('click', () => rotateBtn.click());
 
   // Portrait / Landscape toggle for iPhone screen fit
   let currentOrient = 'landscape';

@@ -581,6 +581,55 @@ body {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
 
+/* True Immersive Fullscreen Mode */
+body.is-fullscreen .topbar,
+body.is-fullscreen .android-controls,
+body.is-fullscreen .tabbar {
+  display: none !important;
+}
+
+body.is-fullscreen .stage-wrap {
+  height: 100dvh;
+  width: 100vw;
+  padding: var(--safe-top) 0 var(--safe-bottom);
+}
+
+body.is-fullscreen #screenCanvas {
+  width: 100%;
+  height: 100%;
+}
+
+.fs-float-bar {
+  position: absolute;
+  top: calc(12px + var(--safe-top));
+  right: 12px;
+  display: flex;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(9, 12, 20, 0.62);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  z-index: 30;
+}
+
+.fs-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 15px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.fs-btn.fs-exit {
+  background: rgba(239, 68, 68, 0.72);
+}
+
 .hidden {
   display: none !important;
 }

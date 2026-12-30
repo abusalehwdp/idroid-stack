@@ -24,6 +24,7 @@
       </div>
 
       <div class="top-actions">
+        <button id="fullscreenBtn" class="icon-btn" title="Fullscreen Mode">⛶</button>
         <button id="rotateBtn" class="pill-btn" title="Switch Portrait / Landscape">📱 Portrait</button>
         <button id="modeToggleBtn" class="pill-btn" title="Switch video mode">AUTO</button>
         <button id="reconnectBtn" class="icon-btn" title="Reconnect Android">↻</button>
@@ -39,6 +40,14 @@
 
           <!-- Touch ripple indicator -->
           <div id="touchRipple" class="touch-ripple"></div>
+
+          <!-- Floating controls shown only in Fullscreen mode -->
+          <div id="fsFloatBar" class="fs-float-bar hidden">
+            <button class="fs-btn" data-key="KEYCODE_BACK" title="Back">◁</button>
+            <button class="fs-btn" data-key="KEYCODE_HOME" title="Home">○</button>
+            <button class="fs-btn" id="fsRotateBtn" title="Rotate">↻</button>
+            <button class="fs-btn fs-exit" id="exitFullscreenBtn" title="Exit Fullscreen">✕</button>
+          </div>
 
           <!-- Offline / Setup overlay -->
           <div id="offlineOverlay" class="overlay-card">
