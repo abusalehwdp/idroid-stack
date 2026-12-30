@@ -17,6 +17,7 @@ class ScreenStreamer {
     this.h264RestartTimer = null;
     this.pngLoopActive = false;
     this.nalBuffer = Buffer.alloc(0);
+    this.nalFlushTimer = null;
     this.lastSps = null;
     this.lastPps = null;
   }
@@ -148,6 +149,10 @@ class ScreenStreamer {
       clearTimeout(this.h264RestartTimer);
       this.h264RestartTimer = null;
     }
+    if (this.nalFlushTimer) {
+      clearTimeout(this.nalFlushTimer);
+      this.nalFlushTimer = null;
+    }
     if (this.h264Proc) {
       try {
         this.h264Proc.kill();
@@ -201,17 +206,32 @@ class ScreenStreamer {
       }
     }, 170000);
 
+    const emitNal = (nal) => {
+      receivedValidNal = true;
+      clearTimeout(fallbackTimer);
+      const nalType = this.getNalType(nal);
+      if (nalType === 7) this.lastSps = nal;
+      if (nalType === 8) this.lastPps = nal;
+      this.broadcastBinary(FRAME_H264, nal);
+    };
+
     proc.stdout.on('data', (chunk) => {
       if (!this.running || this.activeMode !== 'h264') return;
       this.nalBuffer = Buffer.concat([this.nalBuffer, chunk]);
       const nals = this.extractNalUnits();
       for (const nal of nals) {
-        receivedValidNal = true;
-        clearTimeout(fallbackTimer);
-        const nalType = this.getNalType(nal);
-        if (nalType === 7) this.lastSps = nal;
-        if (nalType === 8) this.lastPps = nal;
-        this.broadcastBinary(FRAME_H264, nal);
+        emitNal(nal);
+      }
+
+      // Flush the trailing NAL unit after 15ms of silence so the final frame after a tap never gets stuck
+      if (this.nalFlushTimer) clearTimeout(this.nalFlushTimer);
+      if (this.nalBuffer.length > 4) {
+        this.nalFlushTimer = setTimeout(() => {
+          this.nalFlushTimer = null;
+          if (!this.running || this.activeMode !== 'h264') return;
+          const trailing = this.flushTrailingNal();
+          if (trailing) emitNal(trailing);
+        }, 15);
       }
     });
 
@@ -269,6 +289,19 @@ class ScreenStreamer {
       this.nalBuffer = Buffer.alloc(0);
     }
     return units;
+  }
+
+  flushTrailingNal() {
+    const buf = this.nalBuffer;
+    if (buf.length < 5) return null;
+    for (let i = 0; i < buf.length - 3; i++) {
+      if (buf[i] === 0 && buf[i + 1] === 0 && (buf[i + 2] === 1 || (buf[i + 2] === 0 && buf[i + 3] === 1))) {
+        const unit = Buffer.from(buf.subarray(i));
+        this.nalBuffer = Buffer.alloc(0);
+        return unit;
+      }
+    }
+    return null;
   }
 
   getNalType(nal) {

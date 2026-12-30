@@ -37,6 +37,7 @@
       <section id="view-screen" class="view active">
         <div class="stage-wrap" id="stageWrap">
           <canvas id="screenCanvas"></canvas>
+          <video id="screenVideo" class="hidden" autoplay muted playsinline disableRemotePlayback></video>
 
           <!-- Touch ripple indicator -->
           <div id="touchRipple" class="touch-ripple"></div>
@@ -168,6 +169,7 @@
 
   <div id="toast" class="toast hidden"></div>
 
+  <script src="/vendor/jmuxer.min.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
