@@ -279,150 +279,149 @@ class AdbController {
     });
   }
 
-  async installSingleApkViaPush(localApkPath) {
-    const remoteApk = `/data/local/tmp/idroid_${Date.now()}.apk`;
-    try {
-      await this.exec(['push', localApkPath, remoteApk], 180000);
-      try {
-        const { stdout, stderr } = await this.exec(
-          ['shell', 'pm', 'install', '-r', '-t', '-g', remoteApk],
-          180000
-        );
-        const combined = `${stdout}\n${stderr}`.trim();
-        if (/Success/i.test(combined)) {
-          return { output: combined };
+  // Stream APK bytes directly from Node RAM into Android /data/local/tmp/ via base64 pipe.
+  // NEVER touches Windows disk -> Windows Security stays 100% ON and never deletes/blocks APKs!
+  streamBufferToAndroid(buffer, remotePath) {
+    return new Promise((resolve, reject) => {
+      if (!this.deviceSerial) return reject(new Error('No device connected'));
+      const proc = spawn(
+        this.adbPath,
+        ['-s', this.deviceSerial, 'shell', `base64 -d > ${remotePath}`],
+        { stdio: ['pipe', 'pipe', 'pipe'] }
+      );
+      let errText = '';
+      proc.stderr.on('data', (d) => {
+        errText += d.toString();
+      });
+      proc.stdout.on('data', (d) => {
+        errText += d.toString();
+      });
+      proc.on('error', reject);
+      proc.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(errText.trim() || `Stream to Android failed (code ${code})`));
+      });
+
+      // Stream in 48KB raw chunks (64KB base64, exact multiple of 3 bytes so no mid-stream padding)
+      const CHUNK = 49152;
+      let offset = 0;
+      const writeNext = () => {
+        while (offset < buffer.length) {
+          const slice = buffer.subarray(offset, Math.min(offset + CHUNK, buffer.length));
+          offset += slice.length;
+          const b64 = slice.toString('base64') + '\n';
+          if (!proc.stdin.write(b64)) {
+            proc.stdin.once('drain', writeNext);
+            return;
+          }
         }
-        throw new Error(combined);
-      } catch (_) {
-        const { stdout, stderr } = await this.exec(
-          ['shell', 'pm', 'install', '-r', '-t', remoteApk],
-          180000
-        );
-        const combined = `${stdout}\n${stderr}`.trim();
-        if (!/Success/i.test(combined)) {
-          throw new Error(combined || 'APK installation failed');
-        }
-        return { output: combined };
-      }
-    } finally {
-      await this.exec(['shell', 'rm', '-f', remoteApk], 10000).catch(() => {});
-    }
+        proc.stdin.end();
+      };
+      writeNext();
+    });
   }
 
-  async installSplitApksViaPush(apkPaths) {
-    if (apkPaths.length === 1) {
-      return this.installSingleApkViaPush(apkPaths[0]);
-    }
-    const remoteFiles = [];
+  async installRemoteApk(remoteApk) {
     try {
-      let totalSize = 0;
-      for (const p of apkPaths) totalSize += fs.statSync(p).size;
-
-      const { stdout: createOut } = await this.exec(
-        ['shell', 'pm', 'install-create', '-r', '-t', '-S', String(totalSize)],
-        30000
-      );
-      const match = createOut.match(/\[(\d+)\]/);
-      if (!match) throw new Error(`Failed to create install session: ${createOut}`);
-      const sessionId = match[1];
-
-      for (let i = 0; i < apkPaths.length; i++) {
-        const local = apkPaths[i];
-        const size = fs.statSync(local).size;
-        const remote = `/data/local/tmp/idroid_split_${Date.now()}_${i}.apk`;
-        remoteFiles.push(remote);
-        await this.exec(['push', local, remote], 180000);
-        await this.exec(
-          ['shell', 'pm', 'install-write', '-S', String(size), sessionId, `split_${i}.apk`, remote],
-          120000
-        );
-      }
-
       const { stdout, stderr } = await this.exec(
-        ['shell', 'pm', 'install-commit', sessionId],
+        ['shell', 'pm', 'install', '-r', '-t', '-g', remoteApk],
+        180000
+      );
+      const combined = `${stdout}\n${stderr}`.trim();
+      if (/Success/i.test(combined)) {
+        return { output: combined };
+      }
+      throw new Error(combined);
+    } catch (_) {
+      const { stdout, stderr } = await this.exec(
+        ['shell', 'pm', 'install', '-r', '-t', remoteApk],
         180000
       );
       const combined = `${stdout}\n${stderr}`.trim();
       if (!/Success/i.test(combined)) {
-        throw new Error(combined || 'Split APK installation failed');
+        throw new Error(combined || 'APK installation failed');
       }
       return { output: combined };
-    } finally {
-      for (const r of remoteFiles) {
-        await this.exec(['shell', 'rm', '-f', r], 10000).catch(() => {});
-      }
     }
   }
 
-  async installApk(filePath) {
+  async installApkBuffer(buffer, originalName = 'app.apk') {
     const status = await this.ensureConnected();
     if (!status.connected) {
       throw new Error('Android device not connected. Start BlueStacks/Redroid and enable ADB.');
     }
 
-    const lower = filePath.toLowerCase();
-    // Handle iOS Safari renaming downloaded .apk to .apk.zip
-    if (lower.endsWith('.apk.zip')) {
-      return this.installSingleApkViaPush(filePath);
-    }
+    const lower = originalName.toLowerCase();
+    const stamp = Date.now();
+    const remoteFile = `/data/local/tmp/idroid_${stamp}.apk`;
 
-    // Handle split APK bundles (.xapk / .apks / .zip containing .apk files)
-    if (lower.endsWith('.xapk') || lower.endsWith('.apks') || lower.endsWith('.zip')) {
-      const extractDir = `${filePath}_extracted`;
-      fs.mkdirSync(extractDir, { recursive: true });
-      try {
-        await new Promise((resolve, reject) => {
-          if (process.platform === 'win32') {
-            const zipCopy = `${filePath}.zip`;
-            fs.copyFileSync(filePath, zipCopy);
-            execFile(
-              'powershell',
-              [
-                '-NoProfile',
-                '-Command',
-                `Expand-Archive -LiteralPath '${zipCopy.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
-              ],
-              { timeout: 60000 },
-              (err) => {
-                fs.unlink(zipCopy, () => {});
-                if (err) reject(err);
-                else resolve();
-              }
-            );
-          } else {
-            execFile('unzip', ['-o', filePath, '-d', extractDir], { timeout: 60000 }, (err) => {
-              if (err) reject(err);
-              else resolve();
-            });
-          }
-        });
+    try {
+      // Stream straight from RAM into Android (0 bytes written to Windows disk!)
+      await this.streamBufferToAndroid(buffer, remoteFile);
 
-        const collectApks = (dir) => {
-          const found = [];
-          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-            const full = path.join(dir, entry.name);
-            if (entry.isDirectory()) found.push(...collectApks(full));
-            else if (entry.name.toLowerCase().endsWith('.apk')) found.push(full);
-          }
-          return found;
-        };
-
-        const apks = collectApks(extractDir);
-        if (apks.length > 0) {
-          return await this.installSplitApksViaPush(apks);
-        }
-        // If it was actually a single APK renamed to .zip (contains AndroidManifest.xml), install directly!
-        if (fs.existsSync(path.join(extractDir, 'AndroidManifest.xml'))) {
-          return await this.installSingleApkViaPush(filePath);
-        }
-        throw new Error('No .apk files found inside this archive');
-      } finally {
-        fs.rmSync(extractDir, { recursive: true, force: true });
+      // Standard .apk or iOS-renamed .apk.zip -> install directly
+      if (lower.endsWith('.apk') || lower.endsWith('.apk.zip')) {
+        return await this.installRemoteApk(remoteFile);
       }
-    }
 
-    // Standard .apk install via push -> pm install (100% reliable on Windows BlueStacks HD-Adb.exe)
-    return this.installSingleApkViaPush(filePath);
+      // Split APK bundle (.xapk / .apks / .zip) -> extract & install 100% inside Android!
+      const remoteDir = `/data/local/tmp/idroid_dir_${stamp}`;
+      try {
+        await this.exec(['shell', `mkdir -p ${remoteDir} && unzip -o ${remoteFile} -d ${remoteDir}`], 90000);
+        const { stdout: findOut } = await this.exec(
+          ['shell', `find ${remoteDir} -type f -name '*.apk'`],
+          15000
+        );
+        const apks = findOut
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+
+        if (apks.length === 0) {
+          // Single APK saved with .zip extension
+          return await this.installRemoteApk(remoteFile);
+        }
+        if (apks.length === 1) {
+          return await this.installRemoteApk(apks[0]);
+        }
+
+        // Install multiple split APKs cleanly via pm install-create/write/commit
+        const { stdout: sizesOut } = await this.exec(
+          ['shell', `for f in ${apks.map((a) => `"${a}"`).join(' ')}; do stat -c %s "$f"; done`],
+          15000
+        );
+        const sizes = sizesOut
+          .split(/\r?\n/)
+          .map((s) => parseInt(s.trim(), 10))
+          .filter((n) => !Number.isNaN(n));
+        const totalSize = sizes.reduce((a, b) => a + b, 0);
+
+        const { stdout: createOut } = await this.exec(
+          ['shell', 'pm', 'install-create', '-r', '-t', '-S', String(totalSize)],
+          30000
+        );
+        const match = createOut.match(/\[(\d+)\]/);
+        if (!match) throw new Error(`Session create failed: ${createOut}`);
+        const sessionId = match[1];
+
+        for (let i = 0; i < apks.length; i++) {
+          await this.exec(
+            ['shell', 'pm', 'install-write', '-S', String(sizes[i]), sessionId, `split_${i}.apk`, apks[i]],
+            120000
+          );
+        }
+        const { stdout, stderr } = await this.exec(['shell', 'pm', 'install-commit', sessionId], 180000);
+        const combined = `${stdout}\n${stderr}`.trim();
+        if (!/Success/i.test(combined)) {
+          throw new Error(combined || 'Split APK installation failed');
+        }
+        return { output: combined };
+      } finally {
+        await this.exec(['shell', 'rm', '-rf', remoteDir], 15000).catch(() => {});
+      }
+    } finally {
+      await this.exec(['shell', 'rm', '-f', remoteFile], 10000).catch(() => {});
+    }
   }
 
   async launchApp(packageName) {

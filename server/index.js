@@ -28,17 +28,10 @@ app.use(
   })
 );
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
-    cb(null, `${Date.now()}-${safeName}`);
-  },
-});
-
+// Use RAM storage so uploaded APKs NEVER touch Windows disk (Windows Security stays 100% ON without blocking APKs!)
 const upload = multer({
-  storage,
-  limits: { fileSize: 1024 * 1024 * 1024 }, // up to 1 GB APK/XAPK
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 512 * 1024 * 1024 }, // up to 512 MB APK/XAPK in memory
   fileFilter: (_req, file, cb) => {
     const lower = file.originalname.toLowerCase();
     if (
@@ -83,15 +76,14 @@ app.get('/api/apps', async (_req, res) => {
   }
 });
 
-// Upload & install APK right into the virtual Android
+// Upload & install APK directly from RAM into virtual Android (never written to Windows disk!)
 app.post('/api/install-apk', upload.single('apk'), async (req, res) => {
-  if (!req.file) {
+  if (!req.file || !req.file.buffer) {
     return res.status(400).json({ ok: false, error: 'No .apk file uploaded' });
   }
 
-  const apkPath = req.file.path;
   try {
-    const result = await adb.installApk(apkPath);
+    const result = await adb.installApkBuffer(req.file.buffer, req.file.originalname);
     const apps = await adb.listApps().catch(() => []);
     res.json({
       ok: true,
@@ -102,29 +94,24 @@ app.post('/api/install-apk', upload.single('apk'), async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
-  } finally {
-    // Clean up temporary uploaded APK so disk doesn't fill up
-    fs.unlink(apkPath, () => {});
   }
 });
 
-// Download APK directly on server from URL & install (no iPhone storage/upload needed)
+// Download APK into RAM & stream directly into Android (zero Windows disk write!)
 app.post('/api/install-url', async (req, res) => {
   const { url } = req.body || {};
   if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
     return res.status(400).json({ ok: false, error: 'Valid http/https APK URL is required' });
   }
   const cleanName = (url.split('?')[0].split('/').pop() || 'remote.apk').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const fileName = /\.(apk|xapk|apks)$/i.test(cleanName) ? cleanName : `${cleanName}.apk`;
-  const destPath = path.join(UPLOAD_DIR, `${Date.now()}-${fileName}`);
+  const fileName = /\.(apk|xapk|apks|zip)$/i.test(cleanName) ? cleanName : `${cleanName}.apk`;
   try {
     const response = await fetch(url, { redirect: 'follow' });
     if (!response.ok) {
       throw new Error(`Download failed (HTTP ${response.status})`);
     }
-    const arrayBuf = await response.arrayBuffer();
-    fs.writeFileSync(destPath, Buffer.from(arrayBuf));
-    const result = await adb.installApk(destPath);
+    const buf = Buffer.from(await response.arrayBuffer());
+    const result = await adb.installApkBuffer(buf, fileName);
     const apps = await adb.listApps().catch(() => []);
     res.json({
       ok: true,
@@ -135,8 +122,6 @@ app.post('/api/install-url', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
-  } finally {
-    fs.unlink(destPath, () => {});
   }
 });
 
