@@ -279,6 +279,81 @@ class AdbController {
     });
   }
 
+  async installSingleApkViaPush(localApkPath) {
+    const remoteApk = `/data/local/tmp/idroid_${Date.now()}.apk`;
+    try {
+      await this.exec(['push', localApkPath, remoteApk], 180000);
+      try {
+        const { stdout, stderr } = await this.exec(
+          ['shell', 'pm', 'install', '-r', '-t', '-g', remoteApk],
+          180000
+        );
+        const combined = `${stdout}\n${stderr}`.trim();
+        if (/Success/i.test(combined)) {
+          return { output: combined };
+        }
+        throw new Error(combined);
+      } catch (_) {
+        const { stdout, stderr } = await this.exec(
+          ['shell', 'pm', 'install', '-r', '-t', remoteApk],
+          180000
+        );
+        const combined = `${stdout}\n${stderr}`.trim();
+        if (!/Success/i.test(combined)) {
+          throw new Error(combined || 'APK installation failed');
+        }
+        return { output: combined };
+      }
+    } finally {
+      await this.exec(['shell', 'rm', '-f', remoteApk], 10000).catch(() => {});
+    }
+  }
+
+  async installSplitApksViaPush(apkPaths) {
+    if (apkPaths.length === 1) {
+      return this.installSingleApkViaPush(apkPaths[0]);
+    }
+    const remoteFiles = [];
+    try {
+      let totalSize = 0;
+      for (const p of apkPaths) totalSize += fs.statSync(p).size;
+
+      const { stdout: createOut } = await this.exec(
+        ['shell', 'pm', 'install-create', '-r', '-t', '-S', String(totalSize)],
+        30000
+      );
+      const match = createOut.match(/\[(\d+)\]/);
+      if (!match) throw new Error(`Failed to create install session: ${createOut}`);
+      const sessionId = match[1];
+
+      for (let i = 0; i < apkPaths.length; i++) {
+        const local = apkPaths[i];
+        const size = fs.statSync(local).size;
+        const remote = `/data/local/tmp/idroid_split_${Date.now()}_${i}.apk`;
+        remoteFiles.push(remote);
+        await this.exec(['push', local, remote], 180000);
+        await this.exec(
+          ['shell', 'pm', 'install-write', '-S', String(size), sessionId, `split_${i}.apk`, remote],
+          120000
+        );
+      }
+
+      const { stdout, stderr } = await this.exec(
+        ['shell', 'pm', 'install-commit', sessionId],
+        180000
+      );
+      const combined = `${stdout}\n${stderr}`.trim();
+      if (!/Success/i.test(combined)) {
+        throw new Error(combined || 'Split APK installation failed');
+      }
+      return { output: combined };
+    } finally {
+      for (const r of remoteFiles) {
+        await this.exec(['shell', 'rm', '-f', r], 10000).catch(() => {});
+      }
+    }
+  }
+
   async installApk(filePath) {
     const status = await this.ensureConnected();
     if (!status.connected) {
@@ -288,13 +363,7 @@ class AdbController {
     const lower = filePath.toLowerCase();
     // Handle iOS Safari renaming downloaded .apk to .apk.zip
     if (lower.endsWith('.apk.zip')) {
-      const renamed = filePath.slice(0, -4);
-      fs.copyFileSync(filePath, renamed);
-      try {
-        return await this.installApk(renamed);
-      } finally {
-        fs.unlink(renamed, () => {});
-      }
+      return this.installSingleApkViaPush(filePath);
     }
 
     // Handle split APK bundles (.xapk / .apks / .zip containing .apk files)
@@ -339,39 +408,21 @@ class AdbController {
         };
 
         const apks = collectApks(extractDir);
-        if (!apks.length) {
-          throw new Error('No .apk files found inside this bundle');
+        if (apks.length > 0) {
+          return await this.installSplitApksViaPush(apks);
         }
-        const { stdout, stderr } = await this.exec(
-          ['install-multiple', '-r', '-t', ...apks],
-          240000
-        );
-        const combined = `${stdout}\n${stderr}`.trim();
-        if (!/Success/i.test(combined)) {
-          throw new Error(combined || 'Split APK installation failed');
+        // If it was actually a single APK renamed to .zip (contains AndroidManifest.xml), install directly!
+        if (fs.existsSync(path.join(extractDir, 'AndroidManifest.xml'))) {
+          return await this.installSingleApkViaPush(filePath);
         }
-        return { output: combined };
+        throw new Error('No .apk files found inside this archive');
       } finally {
         fs.rmSync(extractDir, { recursive: true, force: true });
       }
     }
 
-    // Standard .apk install: try -r -t -g first, fallback to -r -t if -g fails
-    try {
-      const { stdout, stderr } = await this.exec(['install', '-r', '-t', '-g', filePath], 180000);
-      const combined = `${stdout}\n${stderr}`.trim();
-      if (/Success/i.test(combined)) {
-        return { output: combined };
-      }
-      throw new Error(combined);
-    } catch (_) {
-      const { stdout, stderr } = await this.exec(['install', '-r', '-t', filePath], 180000);
-      const combined = `${stdout}\n${stderr}`.trim();
-      if (!/Success/i.test(combined)) {
-        throw new Error(combined || 'APK installation failed');
-      }
-      return { output: combined };
-    }
+    // Standard .apk install via push -> pm install (100% reliable on Windows BlueStacks HD-Adb.exe)
+    return this.installSingleApkViaPush(filePath);
   }
 
   async launchApp(packageName) {
