@@ -1,0 +1,10 @@
+{
+  "name": "iDroidStack",
+  "short_name": "iDroidStack",
+  "description": "Run and install Android APKs inside one app like BlueStacks on iPhone",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090c14",
+  "theme_color": "#090c14",
+  "orientation": "portrait"
+}

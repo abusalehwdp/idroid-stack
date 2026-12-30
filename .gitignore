@@ -1,0 +1,7 @@
+node_modules/
+uploads/
+tools/
+ios/build/
+ios/*.xcodeproj/
+dist/
+.DS_Store

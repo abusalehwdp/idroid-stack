@@ -1,0 +1,53 @@
+name: Build iDroidStack IPA (for Sideloadly)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ipa.yml'
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned iOS app
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project iDroidStack.xcodeproj \
+            -scheme iDroidStack \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            SYMROOT="$PWD/build" \
+            build
+
+      - name: Package unsigned .ipa for Sideloadly
+        run: |
+          mkdir -p dist/Payload
+          cp -r ios/build/Release-iphoneos/iDroidStack.app dist/Payload/
+          cd dist
+          zip -r -q iDroidStack.ipa Payload
+          ls -lh iDroidStack.ipa
+
+      - name: Upload iDroidStack.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iDroidStack-IPA
+          path: dist/iDroidStack.ipa
+          retention-days: 30

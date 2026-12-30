@@ -1,0 +1,16 @@
+{
+  "name": "idroid-stack",
+  "version": "1.0.0",
+  "description": "BlueStacks-style Cloud/PC Android engine & iPhone Sideloadly app for installing and running APKs inside one iOS app.",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "multer": "^2.0.0",
+    "ws": "^8.18.1"
+  }
+}

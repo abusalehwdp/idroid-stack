@@ -1,0 +1,33 @@
+services:
+  # 24/7 Virtual Android 13 Container (Works on Ubuntu VPS / Oracle Cloud ARM64 or x86_64)
+  redroid:
+    image: redroid/redroid:13.0.0-latest
+    container_name: idroid-android
+    privileged: true
+    restart: unless-stopped
+    volumes:
+      - redroid_data:/data
+    command:
+      - androidboot.redroid_width=720
+      - androidboot.redroid_height=1280
+      - androidboot.redroid_dpi=320
+      - androidboot.redroid_fps=60
+      - androidboot.redroid_gpu_mode=guest
+
+  # iDroidStack Streaming + APK Installer Server
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: idroid-backend
+    restart: unless-stopped
+    depends_on:
+      - redroid
+    environment:
+      - PORT=3000
+      - ADB_TARGET=redroid:5555
+    ports:
+      - "3000:3000"
+
+volumes:
+  redroid_data:

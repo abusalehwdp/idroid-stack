@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="iDroidStack" />
+  <meta name="theme-color" content="#090c14" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>iDroidStack — Android Inside iOS</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">iD</div>
+        <div class="brand-text">
+          <h1>iDroidStack</h1>
+          <span id="statusBadge" class="badge badge-wait">Connecting...</span>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button id="rotateBtn" class="pill-btn" title="Switch Portrait / Landscape">📱 Portrait</button>
+        <button id="modeToggleBtn" class="pill-btn" title="Switch video mode">AUTO</button>
+        <button id="reconnectBtn" class="icon-btn" title="Reconnect Android">↻</button>
+      </div>
+    </header>
+
+    <!-- Main Views -->
+    <main class="viewport">
+      <!-- 1. LIVE ANDROID SCREEN VIEW -->
+      <section id="view-screen" class="view active">
+        <div class="stage-wrap" id="stageWrap">
+          <canvas id="screenCanvas"></canvas>
+
+          <!-- Touch ripple indicator -->
+          <div id="touchRipple" class="touch-ripple"></div>
+
+          <!-- Offline / Setup overlay -->
+          <div id="offlineOverlay" class="overlay-card">
+            <div class="overlay-icon">📱</div>
+            <h2>Android Engine Waiting</h2>
+            <p id="offlineMsg">
+              BlueStacks বা Redroid চালু করে <strong>ADB</strong> অন করুন, তারপর Reconnect চাপুন।
+            </p>
+            <div class="hint-box">
+              <strong>BlueStacks 5 (PC):</strong><br />
+              Settings → Advanced → <code>Android Debug Bridge (ADB)</code> ON করুন
+            </div>
+            <div class="target-row">
+              <input id="adbTargetInput" type="text" value="127.0.0.1:5555" placeholder="ADB target (127.0.0.1:5555)" />
+              <button id="connectTargetBtn" class="primary-btn">Connect</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Android Hardware Controls Bar -->
+        <div class="android-controls">
+          <button class="ctrl-btn" data-key="KEYCODE_BACK" title="Back">◁</button>
+          <button class="ctrl-btn" data-key="KEYCODE_HOME" title="Home">○</button>
+          <button class="ctrl-btn" data-key="KEYCODE_APP_SWITCH" title="Recent Apps">▢</button>
+          <button class="ctrl-btn" id="openKeyboardBtn" title="Type Text">⌨</button>
+          <button class="ctrl-btn" data-key="KEYCODE_VOLUME_UP" title="Volume Up">🔊</button>
+          <button class="ctrl-btn" data-key="KEYCODE_VOLUME_DOWN" title="Volume Down">🔉</button>
+        </div>
+      </section>
+
+      <!-- 2. MY ANDROID APPS (BlueStacks App Drawer) -->
+      <section id="view-apps" class="view">
+        <div class="panel-header">
+          <div>
+            <h2>My Android Apps</h2>
+            <p class="muted">ইনস্টল করা যেকোনো অ্যাপে ট্যাপ করলে ভেতরেই চালু হবে</p>
+          </div>
+          <button id="refreshAppsBtn" class="pill-btn">Refresh</button>
+        </div>
+
+        <div id="appsGrid" class="apps-grid">
+          <div class="empty-state">Loading installed apps...</div>
+        </div>
+      </section>
+
+      <!-- 3. INSTALL APK INSIDE APP -->
+      <section id="view-install" class="view">
+        <div class="panel-header">
+          <div>
+            <h2>Install APK</h2>
+            <p class="muted">যেকোনো .apk ফাইল সিলেক্ট করলে সরাসরি ভার্চুয়াল Android-এ ইনস্টল হবে</p>
+          </div>
+        </div>
+
+        <div id="dropZone" class="drop-zone">
+          <input id="apkFileInput" type="file" accept=".apk,application/vnd.android.package-archive" hidden />
+          <div class="drop-icon">📦</div>
+          <h3>Select APK File</h3>
+          <p class="muted">iPhone Files / Downloads থেকে .apk ফাইল বেছে নিন</p>
+          <button id="pickApkBtn" class="primary-btn large-btn" type="button">Choose .APK File</button>
+        </div>
+
+        <div id="uploadCard" class="upload-card hidden">
+          <div class="upload-meta">
+            <span id="uploadFileName">app.apk</span>
+            <span id="uploadPercent">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressBar" class="progress-fill"></div>
+          </div>
+          <p id="uploadStatus" class="muted">Uploading...</p>
+        </div>
+
+        <div id="installResult" class="result-banner hidden"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation -->
+    <nav class="tabbar">
+      <button class="tab-btn active" data-tab="screen">
+        <span class="tab-ico">🖥️</span>
+        <span>Live Screen</span>
+      </button>
+      <button class="tab-btn" data-tab="apps">
+        <span class="tab-ico">🧩</span>
+        <span>My Apps</span>
+      </button>
+      <button class="tab-btn" data-tab="install">
+        <span class="tab-ico">➕</span>
+        <span>Install APK</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Virtual Keyboard Modal -->
+  <div id="keyboardModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Send Text to Android</h3>
+      <p class="muted">Android-এর ইনপুট বক্সে ট্যাপ করে তারপর এখানে লিখে Send চাপুন</p>
+      <input id="textSendInput" type="text" placeholder="Type message or URL..." autocomplete="off" />
+      <div class="modal-actions">
+        <button id="sendDelBtn" class="pill-btn" type="button">⌫ Backspace</button>
+        <button id="sendEnterBtn" class="pill-btn" type="button">↵ Enter</button>
+        <button id="cancelKeyboardBtn" class="pill-btn" type="button">Close</button>
+        <button id="sendTextBtn" class="primary-btn" type="button">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+name: iDroidStack
+options:
+  bundleIdPrefix: com.idroidstack
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  iDroidStack:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources
+    info:
+      path: Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.idroidstack.app
+        PRODUCT_NAME: iDroidStack
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
