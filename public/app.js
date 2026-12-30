@@ -75,11 +75,13 @@
   let frameTimestamp = 0;
   let pendingPngRender = false;
 
-  // Live Web Audio API Player (streams Android/BlueStacks sound directly to this device!)
+  // Smooth Continuous Ring-Buffer Audio Player (AudioWorklet with seamless jitter cushion!)
   let soundEnabled = true;
   let audioCtx = null;
+  let audioWorkletNode = null;
+  let workletReady = false;
   let audioSampleRate = 44100;
-  let audioChannels = 2;
+  let audioChannels = 1;
   let nextAudioTime = 0;
 
   function updateSoundIcons() {
@@ -88,13 +90,94 @@
     if (fsSoundBtn) fsSoundBtn.textContent = icon;
   }
 
+  async function initAudioWorklet(ctx) {
+    if (!ctx.audioWorklet || workletReady) return;
+    const workletCode = `
+      class PcmRingPlayer extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.cap = 48000 * 2; // 2s ring buffer
+          this.ring = new Float32Array(this.cap);
+          this.r = 0;
+          this.w = 0;
+          this.avail = 0;
+          this.playing = false;
+          this.prefill = 5292; // ~120ms cushion eliminates cuts/stutters
+          this.maxBuf = 19000; // ~430ms cap keeps latency low
+          this.port.onmessage = (e) => {
+            const samples = e.data;
+            for (let i = 0; i < samples.length; i++) {
+              if (this.avail >= this.cap) {
+                this.r = (this.r + 1) % this.cap;
+                this.avail--;
+              }
+              this.ring[this.w] = samples[i];
+              this.w = (this.w + 1) % this.cap;
+              this.avail++;
+            }
+            if (this.avail > this.maxBuf) {
+              const drop = this.avail - this.prefill;
+              this.r = (this.r + drop) % this.cap;
+              this.avail -= drop;
+            }
+          };
+        }
+        process(_inputs, outputs) {
+          const out = outputs[0];
+          if (!out || !out.length) return true;
+          const ch0 = out[0];
+          const ch1 = out.length > 1 ? out[1] : null;
+          if (!this.playing) {
+            if (this.avail >= this.prefill) this.playing = true;
+            else {
+              ch0.fill(0);
+              if (ch1) ch1.fill(0);
+              return true;
+            }
+          }
+          for (let i = 0; i < ch0.length; i++) {
+            if (this.avail > 0) {
+              const s = this.ring[this.r];
+              this.r = (this.r + 1) % this.cap;
+              this.avail--;
+              ch0[i] = s;
+              if (ch1) ch1[i] = s;
+            } else {
+              ch0[i] = 0;
+              if (ch1) ch1[i] = 0;
+              this.playing = false;
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('pcm-ring-player', PcmRingPlayer);
+    `;
+    try {
+      const blob = new Blob([workletCode], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      await ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      audioWorkletNode = new AudioWorkletNode(ctx, 'pcm-ring-player', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+      });
+      audioWorkletNode.connect(ctx.destination);
+      workletReady = true;
+    } catch (_) {
+      workletReady = false;
+    }
+  }
+
   function unlockAudio() {
     if (!soundEnabled) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     if (!audioCtx) {
-      audioCtx = new AC({ latencyHint: 'interactive' });
+      audioCtx = new AC({ sampleRate: audioSampleRate, latencyHint: 'playback' });
       nextAudioTime = 0;
+      initAudioWorklet(audioCtx);
     }
     if (audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
@@ -109,24 +192,31 @@
     if (frameCount <= 0) return;
 
     const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
-    const audioBuf = audioCtx.createBuffer(ch, frameCount, audioSampleRate);
 
+    // Preferred: Continuous zero-gap AudioWorklet ring buffer!
+    if (workletReady && audioWorkletNode) {
+      const mono = new Float32Array(frameCount);
+      for (let i = 0; i < frameCount; i++) {
+        mono[i] = view.getInt16(i * ch * 2, true) / 32768.0;
+      }
+      audioWorkletNode.port.postMessage(mono, [mono.buffer]);
+      return;
+    }
+
+    // Fallback: Smoothly buffered AudioBufferSourceNode (150ms..450ms window)
+    const audioBuf = audioCtx.createBuffer(ch, frameCount, audioSampleRate);
     for (let c = 0; c < ch; c++) {
       const channelData = audioBuf.getChannelData(c);
       for (let i = 0; i < frameCount; i++) {
-        const s16 = view.getInt16((i * ch + c) * 2, true);
-        channelData[i] = s16 / 32768.0;
+        channelData[i] = view.getInt16((i * ch + c) * 2, true) / 32768.0;
       }
     }
-
     const src = audioCtx.createBufferSource();
     src.buffer = audioBuf;
     src.connect(audioCtx.destination);
-
     const now = audioCtx.currentTime;
-    // Keep playback tightly synced within 30ms..180ms of live edge
-    if (nextAudioTime < now + 0.015 || nextAudioTime > now + 0.22) {
-      nextAudioTime = now + 0.04;
+    if (nextAudioTime < now + 0.02 || nextAudioTime > now + 0.45) {
+      nextAudioTime = now + 0.14;
     }
     src.start(nextAudioTime);
     nextAudioTime += audioBuf.duration;
@@ -436,6 +526,8 @@
             if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
               canvas.width = frame.displayWidth;
               canvas.height = frame.displayHeight;
+              screenSize = { width: frame.displayWidth, height: frame.displayHeight };
+              sendWs({ type: 'videoDim', width: frame.displayWidth, height: frame.displayHeight });
             }
             ctx.drawImage(frame, 0, 0);
             frame.close();
@@ -472,8 +564,8 @@
     }
 
     try {
-      if (!isKey && videoDecoder.decodeQueueSize > 2) return;
-      frameTimestamp += 16667;
+      // Never drop individual H.264 P-frames (causes freezing until next keyframe!)
+      frameTimestamp += 33333;
       videoDecoder.decode(
         new EncodedVideoChunk({
           type: isKey ? 'key' : 'delta',
@@ -498,8 +590,21 @@
   function toAndroidCoords(targetEl, clientX, clientY) {
     const rect = targetEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
-    // Account for object-fit: contain letterboxing inside full-viewport canvas/video
-    const aspect = screenSize.width / screenSize.height;
+    // Always use actual live rendered frame dimensions so auto-rotated videos have exact seek-bar coordinates!
+    const liveW =
+      targetEl === canvas && canvas.width > 0
+        ? canvas.width
+        : targetEl === videoEl && videoEl.videoWidth > 0
+          ? videoEl.videoWidth
+          : screenSize.width;
+    const liveH =
+      targetEl === canvas && canvas.height > 0
+        ? canvas.height
+        : targetEl === videoEl && videoEl.videoHeight > 0
+          ? videoEl.videoHeight
+          : screenSize.height;
+
+    const aspect = liveW / liveH;
     let drawW = rect.width;
     let drawH = rect.height;
     let offX = 0;
@@ -516,12 +621,16 @@
     return {
       nx,
       ny,
-      x: Math.round(nx * screenSize.width),
-      y: Math.round(ny * screenSize.height),
+      x: Math.round(nx * liveW),
+      y: Math.round(ny * liveH),
     };
   }
 
   function attachTouchHandlers(el) {
+    // Prevent iOS Safari from hijacking horizontal video seek-bar drags as page swipe gestures!
+    el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+    el.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (el === videoEl && videoEl.paused) videoEl.play().catch(() => {});
@@ -539,7 +648,7 @@
     el.addEventListener('pointermove', (e) => {
       if (!pointerStart || !instantTouchEnabled) return;
       const now = performance.now();
-      if (now - lastMoveSentAt < 16) return; // 60Hz smooth drag/scroll
+      if (now - lastMoveSentAt < 12) return; // ~80Hz ultra-smooth seek-bar & drag tracking
       lastMoveSentAt = now;
       const pt = toAndroidCoords(el, e.clientX, e.clientY);
       if (pt) {

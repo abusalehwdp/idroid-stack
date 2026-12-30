@@ -197,6 +197,11 @@ wss.on('connection', (ws, req) => {
           // Real-time <10ms scrcpy touch (down / move / up)
           streamer.injectTouch(msg.action, msg.nx, msg.ny);
           break;
+        case 'videoDim':
+          if (streamer.scrcpy && msg.width > 0 && msg.height > 0) {
+            streamer.scrcpy.updateVideoDimensions(msg.width, msg.height);
+          }
+          break;
         case 'tap':
           adb.tap(msg.x, msg.y);
           break;

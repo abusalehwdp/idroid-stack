@@ -11,10 +11,10 @@ class AudioStreamer {
     this.clients = new Set();
     this.proc = null;
     this.sampleRate = 44100;
-    this.channels = 2;
+    this.channels = 1;
     this.pcmBuf = Buffer.alloc(0);
-    // ~40ms chunks at 44100Hz 2ch 16-bit (~7056 bytes, aligned to 4 bytes per stereo frame)
-    this.chunkBytes = 7056;
+    // ~60ms chunks at 44100Hz Mono 16-bit (~5292 bytes)
+    this.chunkBytes = 5292;
   }
 
   getExePath() {
@@ -89,11 +89,9 @@ class AudioStreamer {
       const match = text.match(/AUDIO_FMT:(\d+):(\d+):(\d+)/);
       if (match) {
         this.sampleRate = parseInt(match[1], 10) || 44100;
-        const srcCh = parseInt(match[2], 10) || 2;
-        this.channels = srcCh >= 2 ? 2 : 1;
-        // ~40ms aligned chunk
+        this.channels = parseInt(match[2], 10) || 1;
         const frameBytes = this.channels * 2;
-        this.chunkBytes = Math.max(frameBytes * 512, Math.round((this.sampleRate * 0.04)) * frameBytes);
+        this.chunkBytes = Math.max(frameBytes * 512, Math.round(this.sampleRate * 0.06) * frameBytes);
         this.broadcastMeta();
       }
     });

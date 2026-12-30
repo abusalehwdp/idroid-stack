@@ -81,8 +81,9 @@ class ScrcpySession extends EventEmitter {
       'audio=false',
       'control=true',
       'max_size=720',
-      'max_fps=60',
-      'video_bit_rate=2500000',
+      'max_fps=30',
+      'video_bit_rate=1800000',
+      'video_codec_options=i-frame-interval=2',
       'send_device_meta=false',
       'send_frame_meta=true',
       'send_dummy_byte=true',
@@ -198,6 +199,13 @@ class ScrcpySession extends EventEmitter {
         }
         this.emit('packet', { isConfig, isKey, payload });
       }
+    }
+  }
+
+  updateVideoDimensions(width, height) {
+    if (width > 0 && height > 0) {
+      this.videoWidth = width;
+      this.videoHeight = height;
     }
   }
 
