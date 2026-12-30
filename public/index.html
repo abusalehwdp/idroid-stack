@@ -42,12 +42,19 @@
           <!-- Touch ripple indicator -->
           <div id="touchRipple" class="touch-ripple"></div>
 
-          <!-- Floating controls shown only in Fullscreen mode -->
-          <div id="fsFloatBar" class="fs-float-bar hidden">
-            <button class="fs-btn" data-key="KEYCODE_BACK" title="Back">◁</button>
-            <button class="fs-btn" data-key="KEYCODE_HOME" title="Home">○</button>
-            <button class="fs-btn" id="fsRotateBtn" title="Rotate">↻</button>
-            <button class="fs-btn fs-exit" id="exitFullscreenBtn" title="Exit Fullscreen">✕</button>
+          <!-- Draggable & Collapsible AssistiveTouch menu shown in Fullscreen mode -->
+          <div id="fsFloatWrap" class="fs-float-wrap hidden">
+            <button id="fsOrbBtn" class="fs-orb" type="button" title="Drag anywhere · Tap to show/hide controls">⋯</button>
+            <div id="fsMenu" class="fs-menu hidden">
+              <button class="fs-btn" data-key="KEYCODE_BACK" title="Back">◁</button>
+              <button class="fs-btn" data-key="KEYCODE_HOME" title="Home">○</button>
+              <button class="fs-btn" data-key="KEYCODE_APP_SWITCH" title="Recents">▢</button>
+              <button class="fs-btn" id="fsRotateBtn" title="Rotate">↻</button>
+              <button class="fs-btn" id="fsKeyboardBtn" title="Keyboard">⌨</button>
+              <button class="fs-btn" id="fsAppsBtn" title="My Apps">🧩</button>
+              <button class="fs-btn" id="fsInstallBtn" title="Install APK">➕</button>
+              <button class="fs-btn fs-exit" id="exitFullscreenBtn" title="Exit Fullscreen">✕</button>
+            </div>
           </div>
 
           <!-- Offline / Setup overlay -->

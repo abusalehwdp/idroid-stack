@@ -606,35 +606,75 @@ body.is-fullscreen #screenCanvas {
   height: 100%;
 }
 
-.fs-float-bar {
-  position: absolute;
-  top: calc(12px + var(--safe-top));
-  right: 12px;
+/* Draggable & Collapsible AssistiveTouch Floating Controls */
+.fs-float-wrap {
+  position: fixed;
+  top: calc(16px + var(--safe-top));
+  right: 14px;
   display: flex;
-  gap: 6px;
-  padding: 5px;
-  border-radius: 999px;
-  background: rgba(9, 12, 20, 0.62);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  z-index: 40;
+  touch-action: none;
+  user-select: none;
+}
+
+.fs-orb {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(15, 23, 42, 0.42);
   backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  z-index: 30;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 20px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  opacity: 0.48;
+  transition: opacity 0.2s ease, transform 0.15s ease, background 0.2s ease;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.fs-float-wrap.open .fs-orb,
+.fs-float-wrap.dragging .fs-orb {
+  opacity: 1;
+  background: rgba(59, 130, 246, 0.85);
+}
+
+.fs-menu {
+  display: grid;
+  grid-template-columns: repeat(4, 38px);
+  gap: 6px;
+  padding: 8px;
+  border-radius: 16px;
+  background: rgba(9, 12, 20, 0.84);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
 }
 
 .fs-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
   border: none;
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
-  font-size: 15px;
+  font-size: 16px;
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 
+.fs-btn:active {
+  background: var(--accent);
+}
+
 .fs-btn.fs-exit {
-  background: rgba(239, 68, 68, 0.72);
+  background: rgba(239, 68, 68, 0.78);
 }
 
 .hidden {

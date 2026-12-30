@@ -16,9 +16,14 @@
   const modeToggleBtn = document.getElementById('modeToggleBtn');
   const rotateBtn = document.getElementById('rotateBtn');
   const fullscreenBtn = document.getElementById('fullscreenBtn');
-  const fsFloatBar = document.getElementById('fsFloatBar');
+  const fsFloatWrap = document.getElementById('fsFloatWrap');
+  const fsOrbBtn = document.getElementById('fsOrbBtn');
+  const fsMenu = document.getElementById('fsMenu');
   const exitFullscreenBtn = document.getElementById('exitFullscreenBtn');
   const fsRotateBtn = document.getElementById('fsRotateBtn');
+  const fsKeyboardBtn = document.getElementById('fsKeyboardBtn');
+  const fsAppsBtn = document.getElementById('fsAppsBtn');
+  const fsInstallBtn = document.getElementById('fsInstallBtn');
   const reconnectBtn = document.getElementById('reconnectBtn');
   const touchRipple = document.getElementById('touchRipple');
   const adbTargetInput = document.getElementById('adbTargetInput');
@@ -379,6 +384,10 @@
     }
 
     try {
+      // Drop non-keyframe backlog if decoder queue builds up so latency never lags behind
+      if (!isKey && videoDecoder.decodeQueueSize > 2) {
+        return;
+      }
       frameTimestamp += 33333;
       videoDecoder.decode(
         new EncodedVideoChunk({
@@ -474,12 +483,40 @@
     });
   });
 
-  // 1-Tap Immersive Fullscreen Mode
-  function setFullscreen(enabled) {
+  // 1-Tap Immersive Fullscreen Mode + Draggable & Collapsible Assistive Orb
+  function setFsMenuOpen(open) {
+    if (!fsMenu || !fsFloatWrap) return;
+    fsMenu.classList.toggle('hidden', !open);
+    fsFloatWrap.classList.toggle('open', open);
+  }
+
+  function restoreOrbPosition() {
+    if (!fsFloatWrap) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem('idroid_orb_pos') || 'null');
+      if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
+        const x = Math.min(window.innerWidth - 48, Math.max(8, saved.x));
+        const y = Math.min(window.innerHeight - 48, Math.max(8, saved.y));
+        fsFloatWrap.style.left = `${x}px`;
+        fsFloatWrap.style.top = `${y}px`;
+        fsFloatWrap.style.right = 'auto';
+        fsFloatWrap.style.alignItems = x < window.innerWidth / 2 ? 'flex-start' : 'flex-end';
+      }
+    } catch (_) {}
+  }
+
+  function setFullscreen(enabled, persist = true) {
     document.body.classList.toggle('is-fullscreen', enabled);
-    if (fsFloatBar) fsFloatBar.classList.toggle('hidden', !enabled);
+    if (fsFloatWrap) fsFloatWrap.classList.toggle('hidden', !enabled);
+    setFsMenuOpen(false);
+    if (persist) {
+      try {
+        localStorage.setItem('idroid_fullscreen', enabled ? '1' : '0');
+      } catch (_) {}
+    }
     if (enabled) {
       switchTab('screen');
+      restoreOrbPosition();
       if (document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {});
       }
@@ -490,7 +527,96 @@
 
   if (fullscreenBtn) fullscreenBtn.addEventListener('click', () => setFullscreen(true));
   if (exitFullscreenBtn) exitFullscreenBtn.addEventListener('click', () => setFullscreen(false));
-  if (fsRotateBtn && rotateBtn) fsRotateBtn.addEventListener('click', () => rotateBtn.click());
+  if (fsRotateBtn && rotateBtn) {
+    fsRotateBtn.addEventListener('click', () => {
+      setFsMenuOpen(false);
+      rotateBtn.click();
+    });
+  }
+  if (fsKeyboardBtn) {
+    fsKeyboardBtn.addEventListener('click', () => {
+      setFsMenuOpen(false);
+      keyboardModal.classList.remove('hidden');
+      textSendInput.focus();
+    });
+  }
+  if (fsAppsBtn) {
+    fsAppsBtn.addEventListener('click', () => {
+      setFullscreen(false, false);
+      switchTab('apps');
+    });
+  }
+  if (fsInstallBtn) {
+    fsInstallBtn.addEventListener('click', () => {
+      setFullscreen(false, false);
+      switchTab('install');
+    });
+  }
+
+  // Drag the Assistive Orb anywhere on screen; quick tap toggles Hide/Show menu
+  if (fsOrbBtn && fsFloatWrap) {
+    let orbDrag = null;
+    fsOrbBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        fsOrbBtn.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      const rect = fsFloatWrap.getBoundingClientRect();
+      orbDrag = {
+        startX: e.clientX,
+        startY: e.clientY,
+        origLeft: rect.left,
+        origTop: rect.top,
+        moved: false,
+      };
+      fsFloatWrap.classList.add('dragging');
+    });
+
+    fsOrbBtn.addEventListener('pointermove', (e) => {
+      if (!orbDrag) return;
+      const dx = e.clientX - orbDrag.startX;
+      const dy = e.clientY - orbDrag.startY;
+      if (Math.hypot(dx, dy) > 6) orbDrag.moved = true;
+      if (!orbDrag.moved) return;
+
+      const maxX = window.innerWidth - 46;
+      const maxY = window.innerHeight - 46;
+      const nextX = Math.min(maxX, Math.max(6, orbDrag.origLeft + dx));
+      const nextY = Math.min(maxY, Math.max(6, orbDrag.origTop + dy));
+      fsFloatWrap.style.left = `${nextX}px`;
+      fsFloatWrap.style.top = `${nextY}px`;
+      fsFloatWrap.style.right = 'auto';
+      fsFloatWrap.style.alignItems = nextX < window.innerWidth / 2 ? 'flex-start' : 'flex-end';
+    });
+
+    fsOrbBtn.addEventListener('pointerup', (e) => {
+      if (!orbDrag) return;
+      const wasMoved = orbDrag.moved;
+      orbDrag = null;
+      fsFloatWrap.classList.remove('dragging');
+      if (wasMoved) {
+        const rect = fsFloatWrap.getBoundingClientRect();
+        try {
+          localStorage.setItem('idroid_orb_pos', JSON.stringify({ x: rect.left, y: rect.top }));
+        } catch (_) {}
+      } else {
+        const isCurrentlyOpen = !fsMenu.classList.contains('hidden');
+        setFsMenuOpen(!isCurrentlyOpen);
+      }
+    });
+
+    // Auto-collapse menu when user taps back onto the Android screen
+    [canvas, videoEl].forEach((el) => {
+      el.addEventListener('pointerdown', () => setFsMenuOpen(false));
+    });
+  }
+
+  // Default to Fullscreen automatically on mobile (and remember user's preference)
+  const savedFs = localStorage.getItem('idroid_fullscreen');
+  if (savedFs === '1' || (savedFs === null && window.innerWidth <= 900)) {
+    setFullscreen(true, false);
+  }
 
   // Portrait / Landscape toggle for iPhone screen fit
   let currentOrient = 'landscape';
@@ -615,7 +741,7 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ packageName: app.packageName }),
           });
-          switchTab('screen');
+          setFullscreen(true, false);
         });
 
         card.querySelector('.uninstall-btn').addEventListener('click', async () => {
